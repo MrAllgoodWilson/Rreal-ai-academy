@@ -32,6 +32,15 @@ export async function POST(req: Request) {
     if (!userId) return;
     const item = sub.items.data[0];
     const plan = (sub.metadata?.plan as string) || (item?.price.recurring?.interval === "year" ? "annual" : "monthly");
+    // `plan` is derived from the billing interval, so a $1/mo and a $149/mo
+    // subscription are indistinguishable by it. Record the price actually charged
+    // so a mispriced or stray price can be found instead of silently granting the
+    // full entitlement.
+    //
+    // NOTE: this is an audit trail only. Access is still granted on subscription
+    // status alone, exactly as before — gating entitlements on the price would
+    // immediately lock out anyone already subscribed at an unexpected price, which
+    // is an owner decision, not a cleanup.
     await admin.from("subscriptions").upsert(
       {
         user_id: userId,
@@ -39,6 +48,8 @@ export async function POST(req: Request) {
         stripe_subscription_id: sub.id,
         status: sub.status,
         plan,
+        stripe_price_id: item?.price.id ?? null,
+        unit_amount: item?.price.unit_amount ?? null,
         trial_ends_at: sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null,
         current_period_end: sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null,
         cancel_at_period_end: sub.cancel_at_period_end,
